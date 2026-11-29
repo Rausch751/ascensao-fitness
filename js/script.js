@@ -1196,7 +1196,7 @@ function abrirTermos(modoLeitura) {
     m.setAttribute('aria-modal', 'true');
     const caixa = document.createElement('div');
     caixa.className = 'modal-box';
-    caixa.style.cssText = 'max-height:92vh;display:flex;flex-direction:column;width:min(94vw,560px);';
+    caixa.style.cssText = 'max-height:92vh;max-height:calc(100dvh - 20px);display:flex;flex-direction:column;width:min(94vw,560px);';
     const h = document.createElement('h3');
     h.style.cssText = 'color:#38bdf8;margin:0 0 8px;';
     h.innerText = modoLeitura ? '🛡️ [POLÍTICA DE PRIVACIDADE]' : '🛡️ [PRIVACIDADE E TERMOS DE USO]';
@@ -1247,6 +1247,112 @@ function garantirAceiteTermos() {
     abrirTermos(false);
 }
 
+/* ==========================================================================
+   V33.2 — limites máximos de repetições, ajustes para celular e raios decorativos
+   ========================================================================== */
+// Limites do que o jogador pode digitar no cadastro e na calibração (evita erro de digitação e valores impossíveis).
+// Para mudar um limite, é só trocar o número aqui.
+const LIMITE_REPS = { flexoes: 100, agachamentos: 200, abdominais: 200 };
+const LIMITE_CARDIO = { corrida: 42, caminhada: 42, bicicleta: 240, corda: 120 };
+const NOME_LIMITE = { flexoes: 'Flexões', agachamentos: 'Agachamentos', abdominais: 'Abdominais' };
+function limiteExercicio(k, tipoCardio) {
+    if (k === 'corrida') return LIMITE_CARDIO[tipoCardio] || 42;
+    return LIMITE_REPS[k] || 100;
+}
+function unidadeLimite(k, tipoCardio) {
+    if (k !== 'corrida') return 'repetições';
+    return (CARDIO_CONFIG[tipoCardio] || CARDIO_CONFIG.corrida).unidade;
+}
+function nomeLimite(k, tipoCardio) {
+    return k === 'corrida' ? (CARDIO_CONFIG[tipoCardio] || CARDIO_CONFIG.corrida).nome : NOME_LIMITE[k];
+}
+function textoLimiteExcedido(nome, lim, unid) {
+    return `⚠️ [SISTEMA]: Você ultrapassou o limite máximo de ${lim} ${unid} para ${nome}. Digite um número aceitável, que você realmente consiga fazer.`;
+}
+// Mostra o limite embaixo do campo e fica vermelho quando o número passa dele
+function prepararCampoLimite(inp, k, tipoCardio) {
+    if (!inp || !inp.id) return;
+    const lim = limiteExercicio(k, tipoCardio), unid = unidadeLimite(k, tipoCardio);
+    inp.dataset.limite = String(lim);
+    inp.dataset.unid = unid;
+    inp.max = String(lim);
+    let dica = document.getElementById(inp.id + '-limite');
+    if (!dica) {
+        dica = document.createElement('span');
+        dica.id = inp.id + '-limite';
+        dica.className = 'dica-limite';
+        inp.insertAdjacentElement('afterend', dica);
+    }
+    dica.dataset.base = `Limite máximo: ${lim} ${unid}`;
+    validarLimiteInput(inp);
+}
+function validarLimiteInput(inp) {
+    const lim = Number(inp.dataset.limite);
+    if (!lim) return true;
+    const dica = document.getElementById(inp.id + '-limite');
+    const v = parseFloat(String(inp.value).replace(',', '.'));
+    const passou = Number.isFinite(v) && v > lim;
+    inp.classList.toggle('input-passou-limite', passou);
+    if (dica) {
+        dica.classList.toggle('erro', passou);
+        dica.textContent = passou ? `Passou do limite máximo (${lim} ${inp.dataset.unid}). Digite um número aceitável.` : dica.dataset.base;
+    }
+    return !passou;
+}
+document.addEventListener('input', (e) => { const t = e.target; if (t && t.dataset && t.dataset.limite) validarLimiteInput(t); });
+
+// Estilos extras (ficam aqui no script para o jogo não depender de trocar o style.css)
+function injetarEstilosV332() {
+    if (document.getElementById('estilos-v332')) return;
+    const st = document.createElement('style');
+    st.id = 'estilos-v332';
+    st.textContent = `
+/* Celular: 100vh inclui a barra do navegador e cortava o fim das janelas (o botão). 100dvh é a altura realmente visível. */
+.modal-sistema { height: 100vh; height: 100dvh; }
+.janela-larga-restaurada { max-height: 90vh; max-height: calc(100dvh - 24px); padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+.janela-sistema, .modal-box { max-height: 92vh; max-height: calc(100dvh - 20px); }
+.btn-inicio-lg { white-space: nowrap; }
+@media (max-width: 480px) { .btn-inicio-lg { padding: 12px 16px !important; letter-spacing: 0 !important; } .sistema-footer-inicio { gap: 12px; } }
+.btn-despertar-grande { white-space: normal; line-height: 1.25; font-size: clamp(0.85rem, 3.8vw, 1.1rem); padding: 14px 10px; }
+@media (max-width: 480px) { .janela-larga-restaurada { padding: 20px 14px calc(26px + env(safe-area-inset-bottom, 0px)); } }
+/* Limite máximo dos campos */
+.dica-limite { display: block; margin-top: 4px; font-size: 0.75rem; color: #94a3b8; font-family: 'Rajdhani', sans-serif; }
+.dica-limite.erro { color: #ff6b6b; font-weight: 700; }
+.input-passou-limite { border-color: #ff4d4d !important; box-shadow: 0 0 8px rgba(255, 77, 77, 0.55) !important; }
+/* Raios decorativos da tela inicial: ficam atrás de tudo, não recebem clique e piscam de leve */
+#janela-calibracao { position: relative; z-index: 0; }
+.raios-fundo { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+.raio { position: absolute; opacity: 0; transform: translate(-50%, -50%) rotate(var(--r, 0deg));
+        filter: drop-shadow(0 0 5px #00d2ff) drop-shadow(0 0 14px #a855f7);
+        animation: raioPisca 8s linear infinite; }
+.raio svg { display: block; width: 100%; height: 100%; fill: #d9f7ff; }
+@keyframes raioPisca {
+    0%, 62%, 100% { opacity: 0; }
+    63% { opacity: 0.8; } 64.5% { opacity: 0.12; } 66% { opacity: 0.65; } 70% { opacity: 0.2; } 76% { opacity: 0; }
+}
+.mov-reduzido .raios-fundo { display: none; }
+@media (prefers-reduced-motion: reduce) { .raios-fundo { display: none; } }
+`;
+    document.head.appendChild(st);
+}
+// x%, y%, largura px, rotação, duração s, atraso s (cada raio num ritmo diferente, para não piscarem juntos)
+const RAIOS_POS = [[7, 12, 48, -12, 7.3, 0.6], [13, 56, 34, 10, 9.1, 3.2], [89, 10, 52, 14, 8.2, 1.9], [92, 52, 36, -8, 10.4, 5.1], [25, 86, 40, 16, 6.8, 4.4], [77, 82, 44, -14, 9.6, 2.7], [50, 5, 30, 4, 11.2, 6.3]];
+const SVG_RAIO = '<svg viewBox="0 0 60 120" aria-hidden="true"><path d="M38 0 L6 68 H26 L16 120 L54 44 H33 Z"/></svg>';
+function criarRaiosFundo(el) {
+    if (!el || el.querySelector(':scope > .raios-fundo')) return;
+    const c = document.createElement('div');
+    c.className = 'raios-fundo';
+    c.setAttribute('aria-hidden', 'true');
+    RAIOS_POS.forEach(([x, y, w, r, d, a]) => {
+        const sp = document.createElement('span');
+        sp.className = 'raio';
+        sp.style.cssText = `left:${x}%;top:${y}%;width:${w}px;height:${w * 2}px;--r:${r}deg;animation-duration:${d}s;animation-delay:${a}s`;
+        sp.innerHTML = SVG_RAIO;
+        c.appendChild(sp);
+    });
+    el.insertBefore(c, el.firstChild);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
 
     let dadosSalvos = null;
@@ -1295,6 +1401,9 @@ document.addEventListener('DOMContentLoaded', () => {
     configurarBackupUI();
     configurarV31UI();
     aplicarConfigVisual();
+    injetarEstilosV332();
+    criarRaiosFundo(document.getElementById('sistema-modal'));
+    criarRaiosFundo(document.getElementById('janela-calibracao'));
     garantirAceiteTermos();
 
     document.getElementById('btn-sim-inicial')?.addEventListener('click', () => {
@@ -1447,6 +1556,7 @@ function configurarTriagemCadastro() {
         if (lbl) lbl.innerText = `Máx. ${cfg.nome} contínua (${cfg.unidade}):`;
         if (input) {
             input.step = cfg.casas === 0 ? "1" : "0.1";
+            prepararCampoLimite(input, 'corrida', selTipo.value);
             const naoCorre = selCorrer.value === 'nao';
             input.value = naoCorre ? (SUGESTAO_INICIANTE[selTipo.value] || cfg.padrao) : cfg.padrao;
             if (lbl && naoCorre) lbl.innerText = `${cfg.nome} (${cfg.unidade}) — sugestão de iniciante, pode alterar:`;
@@ -1479,6 +1589,7 @@ function configurarTriagemCadastro() {
         const c = cfgsBase[k];
         const sel = document.getElementById(c.sel), inp = document.getElementById(c.inp), lbl = document.getElementById(c.lbl);
         if (!sel || !inp) return;
+        prepararCampoLimite(inp, k);
         const atualizar = () => {
             const nao = sel.value === 'nao';
             inp.value = nao ? SUGESTAO_INICIANTE[k] : c.padrao;
@@ -1506,6 +1617,11 @@ function finalizarCadastroEEntrarPortal() {
     if (!nome || !altura || !peso) {
         avisarJogo("⚠️ [SISTEMA]: Preencha nome, altura e peso!");
         return;
+    }
+    for (const [id, k] of [['cad-max-flexoes', 'flexoes'], ['cad-max-abdominais', 'abdominais'], ['cad-max-agachamentos', 'agachamentos'], ['cad-max-corrida', 'corrida']]) {
+        const v = parseFloat(String((document.getElementById(id) || {}).value).replace(',', '.'));
+        const lim = limiteExercicio(k, cardioTipo);
+        if (Number.isFinite(v) && v > lim) { avisarJogo(textoLimiteExcedido(nomeLimite(k, cardioTipo), lim, unidadeLimite(k, cardioTipo))); return; }
     }
 
     hunter.nome = nome;
@@ -7416,7 +7532,7 @@ function calNome(k) {
 }
 function calUnidade(k) { return k === 'corrida' ? cardioCfg().unidade : 'repetições'; }
 function calPiso(k) { return k === 'corrida' ? (calCasas(k) ? 0.2 : 1) : 1; }
-function calTeto(k) { return k === 'corrida' ? (cardioCfg().unidade === 'Km' ? 60 : 600) : 300; }
+function calTeto(k) { return limiteExercicio(k, hunter.cardioTipo); }
 
 // Próxima estimativa a partir do alvo do dia, do que foi feito e de como foi a sensação
 function calProximaEstimativa(k, alvo, feitas, sens) {
@@ -7459,7 +7575,7 @@ function calRenderDia() {
     calTela = 'dia';
     const cal = hunter.calibracao;
     const cards = CAL_CHAVES.map(k => {
-        const alvo = cal.est[k];
+        const alvo = Math.min(cal.est[k], calTeto(k));
         const passo = calCasas(k) ? '0.1' : '1';
         return `<div class="calib-card" data-k="${k}" data-sens="limite">
             <div class="calib-titulo">${calNome(k)}</div>
@@ -7479,6 +7595,7 @@ function calRenderDia() {
             'Este é um treino de teste: <b>não dá XP, não conta streak e não tem penalidade</b>. Faça uma série de cada exercício <b>parando 2 repetições antes de falhar</b>, com técnica limpa, e conte o que conseguiu. Marque como foi: se ficou leve o Sistema sobe a estimativa, se ficou pesado ele diminui.') +
         cards +
         `<button type="button" id="btn-cal-registrar" class="btn-sistema btn-sim calib-btn-principal">[ REGISTRAR DIA ${cal.dia} ]</button>`;
+    CAL_CHAVES.forEach(k => prepararCampoLimite(calEl('cal-feitas-' + k), k, hunter.cardioTipo));
 }
 
 function calRenderEspera() {
@@ -7513,6 +7630,10 @@ async function calRegistrarDia() {
     for (const k of CAL_CHAVES) {
         const card = document.querySelector(`.calib-card[data-k="${k}"]`);
         const feitas = calNum(calEl('cal-feitas-' + k).value);
+        if (Number.isFinite(feitas) && feitas > calTeto(k)) {
+            avisarJogo(textoLimiteExcedido(nomeLimite(k, hunter.cardioTipo), calTeto(k), unidadeLimite(k, hunter.cardioTipo)));
+            return;
+        }
         if (!Number.isFinite(feitas) || feitas < 0 || feitas > calTeto(k)) {
             avisarJogo(`⚠️ [SISTEMA]: confira o valor de ${calNome(k).replace(/^\S+\s/, '')}. Digite quanto você conseguiu fazer (use 0 se não fez).`);
             return;
@@ -7583,6 +7704,7 @@ function calRenderPlano() {
         calCabecalho('📋 [SEU PLANO DE TREINO]', 'A calibração terminou! Estes são os seus números reais. Ajuste o que quiser: <b>o XP e o Rank passam a contar a partir de amanhã</b>, quando começa a verdadeira jornada. Na dúvida, escolha o número menor; o Sistema reavalia você a cada <b>2 semanas</b>.' + (calAmanhaEhFds() ? '<br><br>📅 <b>Atenção:</b> amanhã é fim de semana, então o Sistema vai mostrar metas <b>50% menores</b> nesse dia. Elas voltam ao normal na segunda-feira.' : '')) +
         linhas + leitura +
         `<button type="button" id="btn-cal-comecar" class="btn-sistema btn-sim calib-btn-principal">[ CONFIRMAR PLANO ]</button>`;
+    CAL_CHAVES.forEach(k => prepararCampoLimite(calEl('cal-max-' + k), k, hunter.cardioTipo));
     calAtualizarPrevia();
 }
 
@@ -7610,6 +7732,10 @@ function calAtualizarPrevia() {
 }
 
 function calConcluir() {
+    for (const k of CAL_CHAVES) {
+        const v = calNum((calEl('cal-max-' + k) || {}).value);
+        if (Number.isFinite(v) && v > calTeto(k)) { avisarJogo(textoLimiteExcedido(nomeLimite(k, hunter.cardioTipo), calTeto(k), unidadeLimite(k, hunter.cardioTipo))); return; }
+    }
     const plano = calLerPlano();
     if (!plano) { avisarJogo('⚠️ [SISTEMA]: confira os números do plano. Todos precisam ser valores válidos maiores que zero.'); return; }
     const cal = hunter.calibracao;
