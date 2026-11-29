@@ -1319,38 +1319,144 @@ function injetarEstilosV332() {
 .dica-limite { display: block; margin-top: 4px; font-size: 0.75rem; color: #94a3b8; font-family: 'Rajdhani', sans-serif; }
 .dica-limite.erro { color: #ff6b6b; font-weight: 700; }
 .input-passou-limite { border-color: #ff4d4d !important; box-shadow: 0 0 8px rgba(255, 77, 77, 0.55) !important; }
-/* Raios decorativos da tela inicial: ficam atrás de tudo, não recebem clique e piscam de leve */
+/* Raios de tempestade da tela inicial: ficam atrás de tudo e não recebem clique */
 #janela-calibracao { position: relative; z-index: 0; }
 .raios-fundo { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
-.raio { position: absolute; opacity: 0; transform: translate(-50%, -50%) rotate(var(--r, 0deg));
-        filter: drop-shadow(0 0 5px #00d2ff) drop-shadow(0 0 14px #a855f7);
-        animation: raioPisca 8s linear infinite; }
-.raio svg { display: block; width: 100%; height: 100%; fill: #d9f7ff; }
-@keyframes raioPisca {
-    0%, 62%, 100% { opacity: 0; }
-    63% { opacity: 0.8; } 64.5% { opacity: 0.12; } 66% { opacity: 0.65; } 70% { opacity: 0.2; } 76% { opacity: 0; }
-}
+.raios-fundo svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; opacity: 0; }
+.raios-fundo .clarao { position: absolute; inset: 0; opacity: 0; }
 .mov-reduzido .raios-fundo { display: none; }
 @media (prefers-reduced-motion: reduce) { .raios-fundo { display: none; } }
 `;
     document.head.appendChild(st);
 }
-// x%, y%, largura px, rotação, duração s, atraso s (cada raio num ritmo diferente, para não piscarem juntos)
-const RAIOS_POS = [[7, 12, 48, -12, 7.3, 0.6], [13, 56, 34, 10, 9.1, 3.2], [89, 10, 52, 14, 8.2, 1.9], [92, 52, 36, -8, 10.4, 5.1], [25, 86, 40, 16, 6.8, 4.4], [77, 82, 44, -14, 9.6, 2.7], [50, 5, 30, 4, 11.2, 6.3]];
-const SVG_RAIO = '<svg viewBox="0 0 60 120" aria-hidden="true"><path d="M38 0 L6 68 H26 L16 120 L54 44 H33 Z"/></svg>';
+// ---- Raios de tempestade: cada raio é desenhado na hora (formato, ramos e lugar diferentes a cada vez) ----
+// Linha em zigue-zague por "deslocamento do ponto médio": parte a linha ao meio, empurra o meio para o lado, repete.
+function pontosRaio(x1, y1, x2, y2, desloc, passos) {
+    let pts = [[x1, y1], [x2, y2]];
+    for (let i = 0; i < passos; i++) {
+        const n = [];
+        for (let j = 0; j < pts.length - 1; j++) {
+            const [ax, ay] = pts[j], [bx, by] = pts[j + 1];
+            const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy) || 1;
+            const off = (Math.random() * 2 - 1) * desloc;
+            n.push([ax, ay], [(ax + bx) / 2 - (dy / len) * off, (ay + by) / 2 + (dx / len) * off]);
+        }
+        n.push(pts[pts.length - 1]);
+        pts = n;
+        desloc *= 0.55;
+    }
+    return pts;
+}
+// Ramos que saem do raio principal (e, mais raramente, ramos dos ramos)
+function ramosRaio(pts, nivel, saida) {
+    for (let i = 5; i < pts.length - 6; i++) {
+        if (Math.random() >= (nivel === 0 ? 0.07 : 0.04)) continue;
+        const a = pts[i], b = pts[i + 6];
+        const ang = Math.atan2(b[1] - a[1], b[0] - a[0]) + (Math.random() < 0.5 ? -1 : 1) * (0.3 + Math.random() * 0.7);
+        const comp = (35 + Math.random() * 130) * (nivel === 0 ? 1 : 0.5);
+        const sub = pontosRaio(a[0], a[1], a[0] + Math.cos(ang) * comp, a[1] + Math.sin(ang) * comp, comp * 0.22, 4);
+        saida.push({ pts: sub, nivel: nivel + 1 });
+        if (nivel < 1) ramosRaio(sub, nivel + 1, saida);
+    }
+}
+function caminhoRaio(pts) { return 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L'); }
+function criarSvgRaio(W, H, x) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const topo = [x, -10];
+    const fimX = x + (Math.random() * 2 - 1) * W * 0.12, fimY = H * (0.45 + Math.random() * 0.5);
+    const principal = pontosRaio(topo[0], topo[1], fimX, fimY, Math.hypot(fimX - x, fimY + 10) * 0.2, 6);
+    const partes = [{ pts: principal, nivel: 0 }];
+    ramosRaio(principal, 0, partes);
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    // três camadas (brilho largo, brilho médio, núcleo branco); tronco mais grosso, ramos cada vez mais finos
+    const camadasTraco = [[14, 'rgba(120,70,255,0.13)'], [6, 'rgba(0,210,255,0.32)'], [2.2, '#ffffff']];
+    const escala = [1, 0.55, 0.35];
+    camadasTraco.forEach(([w, cor]) => {
+        [0, 1, 2].forEach(nv => {
+            const ds = partes.filter(p => p.nivel === nv).map(p => caminhoRaio(p.pts));
+            if (!ds.length) return;
+            const g = document.createElementNS(NS, 'path');
+            g.setAttribute('d', ds.join(' '));
+            g.setAttribute('fill', 'none');
+            g.setAttribute('stroke', cor);
+            g.setAttribute('stroke-width', String(Math.max(0.7, w * escala[nv])));
+            g.setAttribute('stroke-linecap', 'round');
+            g.setAttribute('stroke-linejoin', 'round');
+            svg.appendChild(g);
+        });
+    });
+    const fa = document.createElementNS(NS, 'path');
+    let dF = '';
+    partes.forEach(p => {
+        const qtd = p.nivel === 0 ? 7 : 2;
+        for (let k = 0; k < qtd; k++) {
+            const pt = p.pts[Math.floor(Math.random() * p.pts.length)];
+            const ang = Math.random() * Math.PI * 2, c = 5 + Math.random() * 11;
+            dF += `M${pt[0].toFixed(1)} ${pt[1].toFixed(1)} l${(Math.cos(ang) * c).toFixed(1)} ${(Math.sin(ang) * c).toFixed(1)} `;
+        }
+        const f = p.pts[p.pts.length - 1];               // faíscas na ponta de cada ramo
+        for (let k = 0; k < 3; k++) {
+            const ang = Math.random() * Math.PI * 2, c = 4 + Math.random() * 9;
+            dF += `M${f[0].toFixed(1)} ${f[1].toFixed(1)} l${(Math.cos(ang) * c).toFixed(1)} ${(Math.sin(ang) * c).toFixed(1)} `;
+        }
+    });
+    fa.setAttribute('d', dF);
+    fa.setAttribute('fill', 'none');
+    fa.setAttribute('stroke', '#d9f7ff');
+    fa.setAttribute('stroke-width', '1.1');
+    fa.setAttribute('stroke-linecap', 'round');
+    svg.appendChild(fa);
+    return svg;
+}
+function lancarRaio(camada) {
+    if (!camada || !camada.animate) return;
+    const W = Math.max(window.innerWidth, 320), H = Math.max(window.innerHeight, 320);
+    // 70% das vezes o raio cai nas laterais (o miolo da tela é ocupado pela janela do Sistema)
+    const r = Math.random();
+    const x = W * (r < 0.35 ? 0.03 + Math.random() * 0.22 : r < 0.7 ? 0.75 + Math.random() * 0.22 : 0.25 + Math.random() * 0.5);
+    const svg = criarSvgRaio(W, H, x);
+    const clarao = document.createElement('div');
+    clarao.className = 'clarao';
+    clarao.style.background = `radial-gradient(ellipse at ${(x / W * 100).toFixed(0)}% 0%, rgba(150,190,255,0.20), rgba(120,70,255,0.07) 45%, transparent 70%)`;
+    camada.appendChild(clarao);
+    camada.appendChild(svg);
+    const dur = 750 + Math.random() * 450;
+    // pisca duas ou três vezes, como o raio de verdade, e some
+    const quadros = [{ opacity: 0, offset: 0 }, { opacity: 1, offset: 0.06 }, { opacity: 0.2, offset: 0.16 }, { opacity: 0.95, offset: 0.26 }, { opacity: 0.1, offset: 0.42 }, { opacity: 0.55, offset: 0.5 }, { opacity: 0, offset: 0.75 }, { opacity: 0, offset: 1 }];
+    svg.animate(quadros, { duration: dur, easing: 'linear' });
+    const an = clarao.animate(quadros.map(q => ({ opacity: q.opacity * 0.9, offset: q.offset })), { duration: dur, easing: 'linear' });
+    an.onfinish = () => { svg.remove(); clarao.remove(); };
+    setTimeout(() => { svg.remove(); clarao.remove(); }, dur + 400);   // garantia
+}
 function criarRaiosFundo(el) {
     if (!el || el.querySelector(':scope > .raios-fundo')) return;
     const c = document.createElement('div');
     c.className = 'raios-fundo';
     c.setAttribute('aria-hidden', 'true');
-    RAIOS_POS.forEach(([x, y, w, r, d, a]) => {
-        const sp = document.createElement('span');
-        sp.className = 'raio';
-        sp.style.cssText = `left:${x}%;top:${y}%;width:${w}px;height:${w * 2}px;--r:${r}deg;animation-duration:${d}s;animation-delay:${a}s`;
-        sp.innerHTML = SVG_RAIO;
-        c.appendChild(sp);
-    });
     el.insertBefore(c, el.firstChild);
+}
+// Um único relógio sorteia o próximo raio; só cai se a tela inicial/calibração estiver aparecendo
+let raiosIniciado = false;
+function iniciarRaiosDeTempestade() {
+    if (raiosIniciado) return;
+    raiosIniciado = true;
+    const ciclo = () => {
+        try {
+            const reduzido = (typeof movimentoReduzido === 'function') && movimentoReduzido();
+            if (!document.hidden && !reduzido) {
+                const camadas = Array.from(document.querySelectorAll('.raios-fundo')).filter(c => c.parentElement && c.parentElement.getClientRects().length > 0);
+                if (camadas.length) {
+                    lancarRaio(camadas[0]);
+                    if (Math.random() < 0.25) setTimeout(() => lancarRaio(camadas[0]), 180 + Math.random() * 200);   // às vezes cai um segundo logo em seguida
+                }
+            }
+        } catch (e) {}
+        setTimeout(ciclo, 2200 + Math.random() * 4300);
+    };
+    setTimeout(ciclo, 700);   // o primeiro vem logo
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1404,6 +1510,7 @@ document.addEventListener('DOMContentLoaded', () => {
     injetarEstilosV332();
     criarRaiosFundo(document.getElementById('sistema-modal'));
     criarRaiosFundo(document.getElementById('janela-calibracao'));
+    iniciarRaiosDeTempestade();
     garantirAceiteTermos();
 
     document.getElementById('btn-sim-inicial')?.addEventListener('click', () => {
