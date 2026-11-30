@@ -1411,8 +1411,195 @@ function criarSvgRaio(W, H, x) {
     svg.appendChild(fa);
     return svg;
 }
-function lancarRaio(camada) {
+// ---- Sons da tempestade (sintetizados pelo jogo, sem arquivo de áudio): chuva contínua de fundo + trovão ao longe ----
+// Trovão: só o rumble grave, que sobe devagar e vai rolando e morrendo (sem estalo e sem pancada, para não parecer tiro)
+function sintetizarTrovao(ctx, destino, t0, vol) {
+    const sr = ctx.sampleRate, dur = 3.6 + Math.random() * 2;
+    const buf = ctx.createBuffer(1, Math.floor(sr * dur), sr), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.7;
+    lp.frequency.setValueAtTime(520, t0); lp.frequency.exponentialRampToValueAtTime(120, t0 + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    const subida = 0.4 + Math.random() * 0.25;                    // sobe devagar, como trovão de verdade
+    g.gain.linearRampToValueAtTime(vol, t0 + subida);
+    let t = t0 + subida, nivel = vol;
+    for (;;) {
+        const passo = 0.4 + Math.random() * 0.55;
+        if (t + passo > t0 + dur - 0.3) break;
+        t += passo; nivel *= 0.62 + Math.random() * 0.28;
+        g.gain.linearRampToValueAtTime(Math.max(nivel * (0.5 + Math.random() * 0.8), 0.0002), t);   // rolando
+    }
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(lp); lp.connect(g); g.connect(destino);
+    src.start(t0); src.stop(t0 + dur + 0.05);
+    return dur;
+}
+let ultimoTrovao = 0;
+let trovaoJaTocou = false;
+// O motor de áudio só pode ser ligado por um toque do jogador. Os sons de clique do jogo tocam por arquivos da internet
+// e nunca o criam, então o raio liga ele sozinho no primeiro toque na tela.
+function destravarAudioTrovao() {
+    try { if (!_ctxAudio || _ctxAudio.state !== 'running') _ctxSom(); } catch (e) {}
+}
+function audioDoRaioPronto() {
+    if (typeof hunter !== 'undefined' && hunter && hunter.config && hunter.config.som === false) return null;   // respeita a configuração de som
+    if (!chuvaLigada()) return null;                          // o jogador pode desligar o som ambiente no botãozinho 🌧️
+    const ctx = _ctxAudio;
+    return (ctx && ctx.state === 'running') ? ctx : null;     // antes do primeiro toque o navegador não deixa tocar som
+}
+function tocarTrovao(dist) {
+    try {
+        const ctx = audioDoRaioPronto(); if (!ctx) return;
+        const agora = Date.now();
+        if (agora - ultimoTrovao < 2500) return;                // trovões nunca se atropelam
+        ultimoTrovao = agora; trovaoJaTocou = true;
+        sintetizarTrovao(ctx, ctx.destination, ctx.currentTime + 0.02, 0.46 - 0.2 * Math.max(0, Math.min(1, dist)));   // ao fundo; raio longe = mais baixo
+    } catch (e) { /* som é opcional */ }
+}
+// ---- Chuva (som ambiente contínuo) ----
+const CHAVE_CHUVA = 'solo_fitness_chuva';
+function chuvaLigada() { try { return localStorage.getItem(CHAVE_CHUVA) !== 'off'; } catch (e) { return true; } }
+// Monta a chuva: ruído rosa filtrado (o "chiado" da chuva) + gotas soltas + um rumor grave de vento distante.
+// Devolve { mestre, parar(quando) }. Também funciona num contexto offline (usado nos testes e na amostra).
+function montarChuva(ctx, destino, t0, nivel) {
+    const sr = ctx.sampleRate;
+    const mk = (seg) => ctx.createBuffer(1, Math.floor(sr * seg), sr);
+    const rb = mk(6), r = rb.getChannelData(0);            // chuva: ruído rosa (mais natural que o branco)
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < r.length; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99765 * b0 + w * 0.0990460; b1 = 0.96300 * b1 + w * 0.2965164; b2 = 0.57000 * b2 + w * 1.0526913;
+        r[i] = (b0 + b1 + b2 + w * 0.1848) * 0.2;
+    }
+    const db = mk(5), dd = db.getChannelData(0);           // gotas: pequenos "plips" aleatórios
+    for (let i = 0; i < dd.length; i++) {
+        if (Math.random() < 0.0007) {
+            const amp = 0.2 + Math.random() * 0.8, len = 60 + Math.floor(Math.random() * 160);
+            for (let k = 0; k < len && i + k < dd.length; k++) dd[i + k] += (Math.random() * 2 - 1) * amp * Math.pow(1 - k / len, 2);
+        }
+    }
+    const wb = mk(8), ww = wb.getChannelData(0);           // vento distante: ruído marrom (bem grave)
+    let l = 0;
+    for (let i = 0; i < ww.length; i++) { l = (l + 0.02 * (Math.random() * 2 - 1)) / 1.02; ww[i] = l * 3.5; }
+    const mestre = ctx.createGain();
+    mestre.gain.setValueAtTime(0.0001, t0);
+    mestre.gain.linearRampToValueAtTime(nivel, t0 + 2.2);  // a chuva "chega" aos poucos
+    mestre.connect(destino);
+    const fonte = (buf) => { const sb = ctx.createBufferSource(); sb.buffer = buf; sb.loop = true; return sb; };
+    const filtro = (tipo, f, q, ganho) => { const fl = ctx.createBiquadFilter(); fl.type = tipo; fl.frequency.value = f; if (q) fl.Q.value = q; if (ganho) fl.gain.value = ganho; return fl; };
+    const s1 = fonte(rb), g1 = ctx.createGain(); g1.gain.value = 1;
+    const l1 = ctx.createOscillator(), lg1 = ctx.createGain(); l1.frequency.value = 0.17; lg1.gain.value = 0.12;   // chuva forte/fraca, bem devagar
+    l1.connect(lg1); lg1.connect(g1.gain);
+    const hp1 = filtro('highpass', 500), lp1 = filtro('lowpass', 9000), pk1 = filtro('peaking', 3200, 0.8, 4);
+    s1.connect(hp1); hp1.connect(lp1); lp1.connect(pk1); pk1.connect(g1); g1.connect(mestre);
+    const s2 = fonte(db), bp2 = filtro('bandpass', 4500, 0.9), g2 = ctx.createGain(); g2.gain.value = 0.5;
+    s2.connect(bp2); bp2.connect(g2); g2.connect(mestre);
+    const s3 = fonte(wb), lp3 = filtro('lowpass', 260), g3 = ctx.createGain(); g3.gain.value = 0.5;
+    const l3 = ctx.createOscillator(), lg3 = ctx.createGain(); l3.frequency.value = 0.08; lg3.gain.value = 0.2;
+    l3.connect(lg3); lg3.connect(g3.gain);
+    s3.connect(lp3); lp3.connect(g3); g3.connect(mestre);
+    [s1, s2, s3, l1, l3].forEach(n => n.start(t0));
+    return { mestre, parar(quando) { [s1, s2, s3, l1, l3].forEach(n => { try { n.stop(quando); } catch (e) {} }); } };
+}
+let chuva = null;
+let primeiroRaioDaChuva = false;
+function camadaDeRaiosVisivel() {
+    return Array.from(document.querySelectorAll('.raios-fundo')).some(c => c.parentElement && c.parentElement.getClientRects().length > 0);
+}
+// Botãozinho para ligar/desligar o som ambiente (nas telas iniciais não há outra forma de silenciar)
+function atualizarBotaoChuva(visivel) {
+    let b = document.getElementById('btn-chuva');
+    if (!b) {
+        if (!visivel) return;
+        b = document.createElement('button');
+        b.id = 'btn-chuva'; b.type = 'button';
+        b.style.cssText = 'position:fixed;top:8px;right:8px;width:36px;height:36px;border-radius:50%;border:1px solid #00d2ff;background:rgba(10,20,38,0.85);color:#fff;font-size:18px;line-height:1;cursor:pointer;z-index:1500;padding:0;opacity:0.8';
+        b.addEventListener('click', () => {
+            try { localStorage.setItem(CHAVE_CHUVA, chuvaLigada() ? 'off' : 'on'); } catch (e) {}
+            atualizarBotaoChuva(true); gerenciarChuva();
+        });
+        document.body.appendChild(b);
+    }
+    b.style.display = visivel ? 'block' : 'none';
+    const on = chuvaLigada();
+    b.textContent = on ? '🌧️' : '🔇';
+    b.title = on ? 'Som ambiente ligado (toque para desligar)' : 'Som ambiente desligado (toque para ligar)';
+    b.setAttribute('aria-label', b.title);
+}
+// Liga a chuva quando a tela inicial/calibração está aparecendo e o áudio já foi liberado; desliga (com fade) ao sair
+// ---- Chuva de GRAVAÇÃO REAL (opcional): se existir o arquivo audio/chuva.mp3, ele toca em loop no lugar da chuva sintetizada.
+// O trovão continua sendo gerado pelo jogo, sincronizado com os raios. Sem o arquivo (ou se falhar), a chuva sintetizada é usada.
+const ARQUIVO_CHUVA_REAL = 'audio/chuva.mp3';
+let chuvaRealBuf = null, chuvaRealTentou = false;
+function carregarChuvaReal(ctx) {
+    if (chuvaRealTentou) return;
+    chuvaRealTentou = true;
+    try {
+        fetch(ARQUIVO_CHUVA_REAL).then(r => { if (!r.ok) throw new Error('sem arquivo'); return r.arrayBuffer(); })
+            .then(ab => new Promise((ok, erro) => { const p = ctx.decodeAudioData(ab, ok, erro); if (p && p.catch) p.catch(erro); }))
+            .then(buf => {
+                if (!buf || buf.duration < 3) return;
+                chuvaRealBuf = buf;
+                if (chuva && !chuva.real) {           // troca a sintetizada pela gravação (o gerenciador recria a chuva em seguida)
+                    const c = chuva; chuva = null;
+                    try { c.mestre.gain.cancelScheduledValues(ctx.currentTime); c.mestre.gain.setValueAtTime(c.mestre.gain.value, ctx.currentTime); c.mestre.gain.linearRampToValueAtTime(0.0001, ctx.currentTime + 0.8); c.parar(ctx.currentTime + 0.9); } catch (e) {}
+                }
+            }).catch(() => { /* sem gravação: continua a sintetizada */ });
+    } catch (e) {}
+}
+function montarChuvaReal(ctx, destino, t0, buf) {
+    // deixa qualquer gravação no mesmo volume de fundo (rms alvo ~0,04), sem estourar
+    let soma = 0, n = 0, pico = 0;
+    for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i += 4) { soma += d[i] * d[i]; n++; const v = Math.abs(d[i]); if (v > pico) pico = v; } }
+    const rms = Math.sqrt(soma / Math.max(n, 1)) || 0.05;
+    const ganho = Math.min(0.04 / rms, 0.5 / Math.max(pico, 0.05), 8);
+    const mestre = ctx.createGain();
+    mestre.gain.setValueAtTime(0.0001, t0);
+    mestre.gain.linearRampToValueAtTime(ganho, t0 + 2.2);
+    mestre.connect(destino);
+    const fonte = ctx.createBufferSource(); fonte.buffer = buf; fonte.loop = true;
+    fonte.connect(mestre); fonte.start(t0, Math.random() * Math.max(buf.duration - 1, 0));
+    return { mestre, real: true, parar(quando) { try { fonte.stop(quando); } catch (e) {} } };
+}
+function gerenciarChuva() {
+    try {
+        const visivel = camadaDeRaiosVisivel();
+        atualizarBotaoChuva(visivel);
+        const ctx = audioDoRaioPronto();
+        const deve = !!ctx && visivel && !document.hidden;
+        if (deve && !chuva) {
+            carregarChuvaReal(ctx);
+            chuva = chuvaRealBuf ? montarChuvaReal(ctx, ctx.destination, ctx.currentTime, chuvaRealBuf) : montarChuva(ctx, ctx.destination, ctx.currentTime, 0.075);
+            if (!primeiroRaioDaChuva) {
+                primeiroRaioDaChuva = true;
+                setTimeout(() => {
+                    try {
+                        const cs = Array.from(document.querySelectorAll('.raios-fundo')).filter(c => c.parentElement && c.parentElement.getClientRects().length > 0);
+                        const reduzido = (typeof movimentoReduzido === 'function') && movimentoReduzido();
+                        if (cs.length && !reduzido && !document.hidden) lancarRaio(cs[0], Math.random() * 0.5, true);
+                    } catch (e) {}
+                }, 2600);
+            }
+        } else if (!deve && chuva) {
+            const c = chuva; chuva = null;
+            const cx = _ctxAudio;
+            if (cx) {
+                const t = cx.currentTime;
+                c.mestre.gain.cancelScheduledValues(t);
+                c.mestre.gain.setValueAtTime(c.mestre.gain.value, t);
+                c.mestre.gain.linearRampToValueAtTime(0.0001, t + 1.2);
+                c.parar(t + 1.3);
+            }
+        }
+    } catch (e) { /* som é opcional */ }
+}
+// dist: 0 = raio perto, 1 = raio longe (muda o brilho, o atraso e o volume do trovão). comTrovao: o trovão deste raio.
+let ultimoRaioEm = 0;
+function lancarRaio(camada, dist = Math.random(), comTrovao = true) {
     if (!camada || !camada.animate) return;
+    ultimoRaioEm = Date.now();
     const W = Math.max(window.innerWidth, 320), H = Math.max(window.innerHeight, 320);
     // 70% das vezes o raio cai nas laterais (o miolo da tela é ocupado pela janela do Sistema)
     const r = Math.random();
@@ -1426,9 +1613,14 @@ function lancarRaio(camada) {
     const dur = 750 + Math.random() * 450;
     // pisca duas ou três vezes, como o raio de verdade, e some
     const quadros = [{ opacity: 0, offset: 0 }, { opacity: 1, offset: 0.06 }, { opacity: 0.2, offset: 0.16 }, { opacity: 0.95, offset: 0.26 }, { opacity: 0.1, offset: 0.42 }, { opacity: 0.55, offset: 0.5 }, { opacity: 0, offset: 0.75 }, { opacity: 0, offset: 1 }];
-    svg.animate(quadros, { duration: dur, easing: 'linear' });
-    const an = clarao.animate(quadros.map(q => ({ opacity: q.opacity * 0.9, offset: q.offset })), { duration: dur, easing: 'linear' });
+    const brilho = 1 - 0.4 * Math.max(0, Math.min(1, dist));          // raio longe aparece mais fraco
+    svg.animate(quadros.map(q => ({ opacity: q.opacity * brilho, offset: q.offset })), { duration: dur, easing: 'linear' });
+    const an = clarao.animate(quadros.map(q => ({ opacity: q.opacity * 0.9 * brilho, offset: q.offset })), { duration: dur, easing: 'linear' });
     an.onfinish = () => { svg.remove(); clarao.remove(); };
+    // som: cada raio tem o seu trovão, que chega depois do clarão (quanto mais longe o raio, mais demora e mais baixo)
+    if (comTrovao) {
+        setTimeout(() => { if (camada.parentElement && camada.parentElement.getClientRects().length > 0) tocarTrovao(dist); }, 350 + dist * 1100);
+    }
     setTimeout(() => { svg.remove(); clarao.remove(); }, dur + 400);   // garantia
 }
 function criarRaiosFundo(el) {
@@ -1443,20 +1635,24 @@ let raiosIniciado = false;
 function iniciarRaiosDeTempestade() {
     if (raiosIniciado) return;
     raiosIniciado = true;
+    ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(n => document.addEventListener(n, destravarAudioTrovao, { passive: true }));
     const ciclo = () => {
+        if (Date.now() - ultimoRaioEm < 5000) { setTimeout(ciclo, 1200); return; }   // nunca dois raios colados (exceto o par de propósito)
         try {
             const reduzido = (typeof movimentoReduzido === 'function') && movimentoReduzido();
             if (!document.hidden && !reduzido) {
                 const camadas = Array.from(document.querySelectorAll('.raios-fundo')).filter(c => c.parentElement && c.parentElement.getClientRects().length > 0);
                 if (camadas.length) {
-                    lancarRaio(camadas[0]);
-                    if (Math.random() < 0.25) setTimeout(() => lancarRaio(camadas[0]), 180 + Math.random() * 200);   // às vezes cai um segundo logo em seguida
+                    const dist = Math.random();
+                    lancarRaio(camadas[0], dist, true);
+                    if (Math.random() < 0.25) setTimeout(() => lancarRaio(camadas[0], dist, false), 180 + Math.random() * 200);   // às vezes cai um segundo logo em seguida (o trovão é um só)
                 }
             }
         } catch (e) {}
-        setTimeout(ciclo, 2200 + Math.random() * 4300);
+        setTimeout(ciclo, 6000 + Math.random() * 5000);     // raios mais espaçados: de 6 a 11 s
     };
     setTimeout(ciclo, 700);   // o primeiro vem logo
+    setInterval(gerenciarChuva, 600);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
