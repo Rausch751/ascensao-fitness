@@ -1302,6 +1302,70 @@ function validarLimiteInput(inp) {
 document.addEventListener('input', (e) => { const t = e.target; if (t && t.dataset && t.dataset.limite) validarLimiteInput(t); });
 
 // Estilos extras (ficam aqui no script para o jogo não depender de trocar o style.css)
+// ---- Céu de fundo do jogo (depois da calibração): sol de dia, estrelas à noite (pelo relógio do aparelho do jogador).
+// É uma camada decorativa atrás de tudo (position fixed, z-index -1, sem cliques). Some nas telas iniciais, na Dungeon e com movimento reduzido fica parada.
+let ceuEl = null, ceuModo = '';
+function modoDoCeu() { const h = new Date().getHours(); return (h >= 6 && h < 18) ? 'dia' : 'noite'; }
+function injetarEstilosCeu() {
+    if (document.getElementById('estilos-ceu')) return;
+    const st = document.createElement('style');
+    st.id = 'estilos-ceu';
+    st.textContent = `
+#ceu-fundo { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; opacity: 0; transition: opacity 1.6s ease; }
+#ceu-fundo.ceu-visivel { opacity: 1; }
+#ceu-fundo.ceu-dia { background: linear-gradient(180deg, rgba(56,130,210,0.30) 0%, rgba(56,130,210,0.10) 45%, transparent 75%); }
+#ceu-fundo.ceu-noite { background: linear-gradient(180deg, rgba(30,24,90,0.42) 0%, rgba(30,24,90,0.12) 50%, transparent 80%); }
+.ceu-sol { position: absolute; top: -70px; right: -50px; width: 240px; height: 240px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,244,190,0.95) 0 16%, rgba(255,205,100,0.60) 30%, rgba(255,160,50,0.20) 55%, transparent 72%);
+    opacity: 0.6; animation: ceuRespirar 9s ease-in-out infinite; }
+.ceu-sol::before { content: ''; position: absolute; inset: -90px; border-radius: 50%;
+    background: repeating-conic-gradient(from 0deg, rgba(255,220,130,0.20) 0deg 6deg, transparent 6deg 24deg);
+    -webkit-mask-image: radial-gradient(circle, transparent 28%, #000 40%, transparent 70%); mask-image: radial-gradient(circle, transparent 28%, #000 40%, transparent 70%);
+    animation: ceuGirar 160s linear infinite; }
+.ceu-estrela { position: absolute; border-radius: 50%; background: #e8f1ff; box-shadow: 0 0 4px rgba(190,215,255,0.8); opacity: 0.25; animation: ceuBrilhar 4s ease-in-out infinite; }
+@keyframes ceuBrilhar { 0%, 100% { opacity: 0.18; } 50% { opacity: 0.9; } }
+@keyframes ceuRespirar { 0%, 100% { transform: scale(1); opacity: 0.55; } 50% { transform: scale(1.06); opacity: 0.68; } }
+@keyframes ceuGirar { to { transform: rotate(360deg); } }
+.mov-reduzido #ceu-fundo *, .mov-reduzido #ceu-fundo *::before { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { #ceu-fundo *, #ceu-fundo *::before { animation: none !important; } #ceu-fundo { transition: none; } }
+body.modo-dungeon-ativa #ceu-fundo { display: none; }
+`;
+    document.head.appendChild(st);
+}
+function montarCeu(modo) {
+    if (!ceuEl) {
+        ceuEl = document.createElement('div');
+        ceuEl.id = 'ceu-fundo';
+        ceuEl.setAttribute('aria-hidden', 'true');
+        document.body.insertBefore(ceuEl, document.body.firstChild);
+    }
+    ceuEl.className = 'ceu-' + modo + (ceuEl.classList.contains('ceu-visivel') ? ' ceu-visivel' : '');
+    ceuEl.innerHTML = '';
+    if (modo === 'dia') {
+        const sol = document.createElement('div'); sol.className = 'ceu-sol'; ceuEl.appendChild(sol);
+    } else {
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < 70; i++) {
+            const e = document.createElement('i'); e.className = 'ceu-estrela';
+            const t = Math.random() < 0.8 ? 1 + Math.random() : 2 + Math.random() * 1.2;
+            e.style.cssText = 'left:' + (Math.random() * 100).toFixed(1) + '%;top:' + (Math.random() * 85).toFixed(1) + '%;width:' + t.toFixed(1) + 'px;height:' + t.toFixed(1) + 'px;animation-duration:' + (2.5 + Math.random() * 4).toFixed(1) + 's;animation-delay:-' + (Math.random() * 6).toFixed(1) + 's';
+            frag.appendChild(e);
+        }
+        ceuEl.appendChild(frag);
+    }
+    ceuModo = modo;
+}
+function atualizarCeu() {
+    try {
+        const app = document.getElementById('app-principal');
+        const visivel = !!app && !app.classList.contains('escondido') && app.getClientRects().length > 0 && !document.hidden;
+        const modo = modoDoCeu();
+        if (visivel && (!ceuEl || modo !== ceuModo)) montarCeu(modo);
+        if (ceuEl) ceuEl.classList.toggle('ceu-visivel', visivel);
+    } catch (e) { /* o céu é só enfeite */ }
+}
+function iniciarCeu() { injetarEstilosCeu(); atualizarCeu(); setInterval(atualizarCeu, 1500); }
+
 function injetarEstilosV332() {
     if (document.getElementById('estilos-v332')) return;
     const st = document.createElement('style');
@@ -1704,6 +1768,7 @@ document.addEventListener('DOMContentLoaded', () => {
     configurarV31UI();
     aplicarConfigVisual();
     injetarEstilosV332();
+    iniciarCeu();
     criarRaiosFundo(document.getElementById('sistema-modal'));
     criarRaiosFundo(document.getElementById('janela-calibracao'));
     iniciarRaiosDeTempestade();
@@ -8070,6 +8135,7 @@ function textoAvisoDoSistema() {
         'Antes de começar, um aviso importante: o Sistema não existe para te punir. Ele existe para caminhar com você.\n\n' +
         'A vida acontece: cansaço, correria, dor, trabalho, dias ruins. Por isso você sempre pode relatar um imprevisto, como "estava muito pesado", "não tive tempo" ou usar um Soro de Recuperação, e o Sistema ajusta o caminho junto com você.\n\n' +
         'Mas lembre-se: nenhuma regra, item ou justificativa treina por você. A sua evolução depende da sua vontade de crescer. O Sistema abre o caminho; quem dá os passos é você.\n\n' +
+        '⛈️➜☀️ A tempestade dos testes ficou para trás. Quase sempre, no início de uma jornada, a tempestade está presente: a dúvida, o cansaço, a vontade de desistir. Mas quando você decide continuar e se esforça, ela passa. O mais difícil daqui para a frente é se manter, dia após dia. Quem persiste vê o céu abrir, e o sol e a glória podem sorrir para você.\n\n' +
         'Respeite o seu corpo. Se sentir dor ou algo estranho, pare e procure um profissional de saúde. Boa jornada!';
 }
 
