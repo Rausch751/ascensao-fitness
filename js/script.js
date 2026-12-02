@@ -7875,6 +7875,14 @@ window.addEventListener('resize', () => { try { if (cenaAtualChave) ajustarCena(
    e o Sistema ajusta a estimativa a cada dia. No fim, a tela "Seu plano" define o treino real.
    ========================================================================== */
 const CAL_DIAS = 3;
+const CAL_FATOR_RAPIDO = 0.8; // teste rápido: o plano começa em 80% do que o jogador fez, e a reavaliação de 2 semanas ajusta
+function calDiasTotal() { return (hunter && hunter.calibracao && hunter.calibracao.rapida) ? 1 : CAL_DIAS; }
+// Valor sugerido no plano: no teste rápido começa mais conservador
+function calSugestao(k, v) {
+    if (!(hunter.calibracao && hunter.calibracao.rapida)) return v;
+    const r = v * CAL_FATOR_RAPIDO, piso = calPiso(k);
+    return Math.max(piso, calCasas(k) ? Math.round(r * 10) / 10 : Math.round(r));
+}
 const CAL_CHAVES = ['flexoes', 'agachamentos', 'abdominais', 'corrida'];
 const CAL_MIN_PRINCIPAL = { flexoes: 5, agachamentos: 8, abdominais: 10 }; // abaixo disso, sugere a versão assistida
 let calForcaDiaUtil = false; // só a prévia do plano: mostra a meta de um dia útil, mesmo se a calibração terminar num fim de semana
@@ -7925,7 +7933,7 @@ function mostrarCalibracao() {
     const j = calEl('janela-calibracao'); if (!j) return;
     j.classList.remove('escondido');
     const cal = hunter.calibracao;
-    if (cal.dia > CAL_DIAS) return calRenderPlano();
+    if (cal.dia > calDiasTotal()) return calRenderPlano();
     if (cal.ultimoDiaFeito === obterDataAtual().toDateString()) return calRenderEspera();
     calRenderDia();
 }
@@ -7959,10 +7967,12 @@ function calRenderDia() {
         </div>`;
     }).join('');
     calEl('calib-conteudo').innerHTML =
-        calCabecalho(`🧪 [CALIBRAÇÃO DO SISTEMA — DIA ${cal.dia} DE ${CAL_DIAS}]`,
+        calCabecalho(`🧪 [${cal.rapida ? 'TESTE RÁPIDO' : 'CALIBRAÇÃO DO SISTEMA'} — DIA ${cal.dia} DE ${calDiasTotal()}]`,
             'Este é um treino de teste: <b>não dá XP, não conta streak e não tem penalidade</b>. Faça uma série de cada exercício <b>parando 2 repetições antes de falhar</b>, com técnica limpa, e conte o que conseguiu. Marque como foi: se ficou leve o Sistema sobe a estimativa, se ficou pesado ele diminui.') +
         cards +
-        `<button type="button" id="btn-cal-registrar" class="btn-sistema btn-sim calib-btn-principal">[ REGISTRAR DIA ${cal.dia} ]</button>`;
+        `<button type="button" id="btn-cal-registrar" class="btn-sistema btn-sim calib-btn-principal">[ REGISTRAR DIA ${cal.dia} ]</button>` +
+        ((cal.dia === 1 && !cal.rapida && !(cal.hist && cal.hist.flexoes && cal.hist.flexoes.length)) ?
+            `<button type="button" id="btn-cal-rapido" class="btn-sistema calib-btn-principal" style="margin-top:10px;font-size:0.8rem;">⚡ Já treino há um tempo: fazer o teste rápido (1 dia)</button>` : '');
     CAL_CHAVES.forEach(k => prepararCampoLimite(calEl('cal-feitas-' + k), k, hunter.cardioTipo));
 }
 
@@ -7971,7 +7981,7 @@ function calRenderEspera() {
     const cal = hunter.calibracao;
     const dev = (typeof devHtmlCalibracao === 'function') ? devHtmlCalibracao() : '';
     calEl('calib-conteudo').innerHTML =
-        calCabecalho('🧪 [CALIBRAÇÃO DO SISTEMA]', `Dia ${cal.dia - 1} de ${CAL_DIAS} registrado! ✅<br>Volte amanhã para o <b>dia ${cal.dia} de ${CAL_DIAS}</b>. O Sistema já ajustou sua estimativa com o que você fez hoje. Descanse e hidrate-se.`) +
+        calCabecalho('🧪 [CALIBRAÇÃO DO SISTEMA]', `Dia ${cal.dia - 1} de ${calDiasTotal()} registrado! ✅<br>Volte amanhã para o <b>dia ${cal.dia} de ${calDiasTotal()}</b>. O Sistema já ajustou sua estimativa com o que você fez hoje. Descanse e hidrate-se.`) +
         `<div class="calib-relogio">
             <div class="calib-relogio-rotulo">Próximo treino liberado em</div>
             <div class="calib-relogio-tempo" id="cal-contagem">--:--:--</div>
@@ -7990,6 +8000,16 @@ function calAtualizarRelogio() {
     const dois = n => String(n).padStart(2, '0');
     elC.textContent = `${dois(Math.floor(seg / 3600))}:${dois(Math.floor((seg % 3600) / 60))}:${dois(seg % 60)}`;
     elH.textContent = `${dois(agora.getHours())}:${dois(agora.getMinutes())}:${dois(agora.getSeconds())}`;
+}
+
+async function calEscolherTesteRapido() {
+    const cal = hunter && hunter.calibracao;
+    if (!cal || !cal.ativa || cal.rapida || cal.dia !== 1) return;
+    const sim = await confirmarJogo('⚡ [TESTE RÁPIDO]\n\nEm vez de 3 dias, você faz o teste só hoje (1 dia). Continua sem XP, sem streak e sem penalidade.\n\nPara a sua segurança, o seu plano começa em ' + Math.round(CAL_FATOR_RAPIDO * 100) + '% do que você conseguir hoje, e a reavaliação, a cada 2 semanas, sobe as metas se você estiver bem.\n\nFaça só se você já treina com regularidade. Na dúvida, prefira os 3 dias.', { sim: '[ SIM, TESTE RÁPIDO ]', nao: '[ NÃO, 3 DIAS ]' });
+    if (!sim) return;
+    cal.rapida = true;
+    salvarDados();
+    mostrarCalibracao();
 }
 
 async function calRegistrarDia() {
@@ -8057,10 +8077,10 @@ function calRenderPlano() {
         const hist = cal.hist[k].map(h => calFmt(k, h.feitas)).join(' → ');
         return `<div class="calib-card" data-k="${k}">
             <div class="calib-titulo">${k === 'corrida' ? calNome(k) : EXERCICIOS[k].icone + ' ' + EXERCICIOS[k].normal}</div>
-            <div class="calib-alvo">Seus 3 dias: ${hist || '—'}</div>
+            <div class="calib-alvo">${cal.rapida ? 'Seu teste' : 'Seus ' + calDiasTotal() + ' dias'}: ${hist || '—'}</div>
             ${seletor}
             <label class="calib-label">Seu máximo (${calUnidade(k)}${k === 'corrida' ? ' contínuos' : ' seguidas'}):
-                <input type="number" inputmode="decimal" class="calib-input" id="cal-max-${k}" min="${calPiso(k)}" step="${passo}" value="${calFmt(k, cal.est[k]).replace(',', '.')}">
+                <input type="number" inputmode="decimal" class="calib-input" id="cal-max-${k}" min="${calPiso(k)}" step="${passo}" value="${calFmt(k, calSugestao(k, cal.est[k])).replace(',', '.')}">
             </label>
             <div class="calib-meta" id="cal-meta-${k}"></div>
         </div>`;
@@ -8069,7 +8089,7 @@ function calRenderPlano() {
         <label class="calib-label">Páginas por dia (meta de leitura):
         <input type="number" inputmode="numeric" class="calib-input" id="cal-max-leitura" min="1" step="1" value="${hunter.maximos.leitura || 10}"></label></div>`;
     calEl('calib-conteudo').innerHTML =
-        calCabecalho('📋 [SEU PLANO DE TREINO]', 'A calibração terminou! Estes são os seus números reais. Ajuste o que quiser: <b>o XP e o Rank passam a contar a partir de amanhã</b>, quando começa a verdadeira jornada. Na dúvida, escolha o número menor; o Sistema reavalia você a cada <b>2 semanas</b>.' + (calAmanhaEhFds() ? '<br><br>📅 <b>Atenção:</b> amanhã é fim de semana, então o Sistema vai mostrar metas <b>50% menores</b> nesse dia. Elas voltam ao normal na segunda-feira.' : '')) +
+        calCabecalho('📋 [SEU PLANO DE TREINO]', ''+ (hunter.calibracao.rapida ? 'O teste rápido terminou! Para a sua segurança, o Sistema sugeriu <b>' + Math.round(CAL_FATOR_RAPIDO * 100) + '% do que você fez</b>: você pode ajustar, e a reavaliação de 2 semanas sobe as metas se você estiver bem. Estes são os seus números.' : 'A calibração terminou! Estes são os seus números reais.') +' Ajuste o que quiser: <b>o XP e o Rank passam a contar a partir de amanhã</b>, quando começa a verdadeira jornada. Na dúvida, escolha o número menor; o Sistema reavalia você a cada <b>2 semanas</b>.' + (calAmanhaEhFds() ? '<br><br>📅 <b>Atenção:</b> amanhã é fim de semana, então o Sistema vai mostrar metas <b>50% menores</b> nesse dia. Elas voltam ao normal na segunda-feira.' : '')) +
         linhas + leitura +
         `<button type="button" id="btn-cal-comecar" class="btn-sistema btn-sim calib-btn-principal">[ CONFIRMAR PLANO ]</button>`;
     CAL_CHAVES.forEach(k => prepararCampoLimite(calEl('cal-max-' + k), k, hunter.cardioTipo));
@@ -8153,6 +8173,7 @@ function calMensagemAmanha() {
 document.addEventListener('click', (e) => {
     const t = e.target.closest ? e.target.closest('button') : null;
     if (!t) return;
+    if (t.id === 'btn-cal-rapido') { calEscolherTesteRapido(); return; }
     if (t.classList.contains('calib-sens')) {
         const card = t.closest('.calib-card');
         card.dataset.sens = t.dataset.v;
